@@ -222,20 +222,20 @@ static void UE_synch(void *arg) {
       // rerun with new cell parameters and frequency-offset
       nrue_ru_set_freq(UE, ul_carrier, dl_carrier, freq_offset);
     }
+    UE->is_synchronized = 1; // set before nrue_ru_adjust_rx_gain(): if not synchronized and at MAX_RF_GAIN, it resets the gain to MIN_RF_GAIN
 
     if (get_nrUE_params()->agc) {
       nrue_ru_adjust_rx_gain(UE, UE->adjust_rxgain); //ALEX runs to make adjustment to TARGET_RF_POWER after sync with cell. Last adjustment after "cell search"/"initial_sync"
+      UE->adjust_rxgain = 0; // consumed, so the first DL slot does not apply it again
     }
 
     LOG_A(PHY, "Got synch: hw_slot_offset %d, carrier off %d Hz\n", hw_slot_offset, freq_offset);
-
-    UE->is_synchronized = 1;
   } else {
     int gain_change = 0;
     if (get_nrUE_params()->agc)
       gain_change = nrue_ru_adjust_rx_gain(UE, INCREASE_IN_RXGAIN);
     if (gain_change)
-      LOG_ME(PHY, "synch retry: Rx gain increased by %d dB (Current RX gain = %d)\n", gain_change, UE->rx_total_gain_dB);
+      LOG_ME(PHY, "synch retry: Rx gain changed by %d dB (Current RX gain = %d)\n", gain_change, UE->rx_total_gain_dB);
     else
       LOG_E(PHY, "synch Failed: \n");
   }

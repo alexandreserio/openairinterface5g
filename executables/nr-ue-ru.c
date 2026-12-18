@@ -410,41 +410,42 @@ void nrue_ru_set_freq(PHY_VARS_NR_UE *UE, uint64_t ul_carrier, uint64_t dl_carri
   dev0->trx_set_freq_func(dev0, cfg0);
 }
 
+static void nrue_ru_set_rx_gain(openair0_device_t *dev, openair0_config_t *cfg, double gain)
+{
+  // same gain on all RX channels: RSRP is averaged over the antennas and converted to dBm with rx_gain[0]
+  for (int i = 0; i < cfg->rx_num_channels; i++)
+    cfg->rx_gain[i] = gain;
+  // the driver may lower cfg->rx_gain[] to the maximum supported by the hardware
+  dev->trx_set_gains_func(dev, cfg);
+}
+
 int nrue_ru_adjust_rx_gain(PHY_VARS_NR_UE *UE, int gain_change)
 {
   openair0_config_t *cfg0 = &openair0_cfg[UE->rf_map.card];
   openair0_device_t *dev0 = &openair0_dev[UE->rf_map.card];
-  /*
-  //Increase the RX gain by the value determined by adjust_rxgain
-  cfg0->rx_gain[0] += gain_change;
-  */
-  if ((cfg0->rx_gain[0] == MAX_RF_GAIN) && (!UE->is_synchronized)){
-    LOG_E(HW, "Max usrp rx gain reached! Reseting rx_gain to MIN_RF_GAIN (%d)...\n", MIN_RF_GAIN);
-    cfg0->rx_gain[0] = MIN_RF_GAIN;
+
+  const double old_gain = cfg0->rx_gain[0];
+  double new_gain = old_gain + gain_change;
+  if (new_gain > MAX_RF_GAIN)
+    new_gain = MAX_RF_GAIN;
+  else if (new_gain < MIN_RF_GAIN)
+    new_gain = MIN_RF_GAIN;
+
+  // only access the radio if the gain really changes
+  if (new_gain != old_gain)
+    nrue_ru_set_rx_gain(dev0, cfg0, new_gain);
+
+  // cell search: an increase was requested but the gain did not go up, so the maximum
+  // (MAX_RF_GAIN or the hardware limit) is reached. Restart the sweep.
+  if (!UE->is_synchronized && gain_change > 0 && cfg0->rx_gain[0] <= old_gain) {
+    LOG_W(HW, "Max RX gain reached (%.1f dB)! Restarting sweep from %d dB\n", cfg0->rx_gain[0], MIN_RF_GAIN);
+    nrue_ru_set_rx_gain(dev0, cfg0, MIN_RF_GAIN);
   }
-  else if (cfg0->rx_gain[0] + gain_change > MAX_RF_GAIN){
-    cfg0->rx_gain[0] = MAX_RF_GAIN;
-  }
-  else if (cfg0->rx_gain[0] + gain_change < MIN_RF_GAIN){
-    cfg0->rx_gain[0] = MIN_RF_GAIN;
-  }
-  else {
-    cfg0->rx_gain[0] += gain_change;
-  }
+
   UE->rx_total_gain_dB = cfg0->rx_gain[0];
-
-  // Set new RX gain.
-  //LOG_ME(PHY, "cfg0->rx_gain: %.2f\n", cfg0->rx_gain[0]); //ALEX debug
-  int ret = dev0->trx_set_gains_func(dev0, cfg0);
-
-  // APPLY RX gain again if crossed the MAX RX gain threshold
-  /*if (ret_gain < 0) {
-    gain_change += ret_gain;
-    cfg0->rx_gain[0] += ret_gain;
-    ret_gain = dev0->trx_set_gains_func(dev0, cfg0);
-  }*/
-  return gain_change;
+  return (int)cfg0->rx_gain[0] - (int)old_gain;
 }
+
 
 int nrue_ru_read(PHY_VARS_NR_UE *UE, openair0_timestamp_t *ptimestamp, void **buff, int nsamps, int num_antennas)
 {
